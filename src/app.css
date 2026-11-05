@@ -582,6 +582,60 @@ body {
 	color: var(--outline);
 }
 
+.mic-btn {
+	background: transparent;
+	color: var(--on-surface-variant);
+	border: none;
+	padding: 0.75rem;
+	border-radius: var(--radius-full);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	cursor: pointer;
+	transition: all var(--transition);
+}
+
+.mic-btn:hover {
+	color: var(--primary);
+	background: rgba(255, 255, 255, 0.06);
+}
+
+.mic-btn:disabled {
+	opacity: 0.4;
+	cursor: not-allowed;
+}
+
+.mic-btn .material-symbols-outlined {
+	font-size: 24px;
+}
+
+.mic-btn.listening {
+	color: #ff5252;
+	background: rgba(255, 82, 82, 0.15);
+	animation: micPulse 1.4s infinite ease-in-out;
+}
+
+@keyframes micPulse {
+	0% {
+		transform: scale(1);
+		box-shadow: 0 0 0 0 rgba(255, 82, 82, 0.5);
+	}
+	50% {
+		transform: scale(1.08);
+		box-shadow: 0 0 14px 3px rgba(255, 82, 82, 0.4);
+	}
+	100% {
+		transform: scale(1);
+		box-shadow: 0 0 0 0 rgba(255, 82, 82, 0);
+	}
+}
+
+.glass-input.glass-input-listening {
+	border-color: rgba(255, 82, 82, 0.45);
+	box-shadow: 0 0 20px rgba(255, 82, 82, 0.15);
+}
+
 .send-btn {
 	background: var(--primary);
 	color: var(--on-primary);

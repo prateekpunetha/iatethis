@@ -43,6 +43,11 @@
 	/* Drawer state */
 	let isDrawerOpen = $state(false);
 
+	/* Voice input state */
+	let isListening = $state(false);
+	let speechSupported = $state(false);
+	let speechRecognition = null;
+
 	/* Daily Briefing state */
 	let summaryText = $state('');
 	let summaryLoading = $state(false);
@@ -446,6 +451,14 @@
 			document.documentElement.setAttribute('data-theme', theme);
 		}
 
+		/* Check Web Speech API support */
+		if (typeof window !== 'undefined') {
+			const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+			if (SpeechRecognition) {
+				speechSupported = true;
+			}
+		}
+
 		/* Listen for PWA install prompt */
 		window.addEventListener('beforeinstallprompt', (e) => {
 			e.preventDefault();
@@ -656,7 +669,60 @@
 		return Object.entries(groups).sort((a, b) => b[0].localeCompare(a[0]));
 	});
 
+	function toggleVoiceInput() {
+		if (isListening) {
+			if (speechRecognition) {
+				try { speechRecognition.stop(); } catch (_) {}
+			}
+			isListening = false;
+			return;
+		}
+
+		const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+		if (!SpeechRecognition) return;
+
+		try {
+			speechRecognition = new SpeechRecognition();
+			speechRecognition.continuous = false;
+			speechRecognition.interimResults = true;
+			speechRecognition.lang = navigator.language || 'en-US';
+
+			speechRecognition.onstart = () => {
+				isListening = true;
+				status = null;
+			};
+
+			speechRecognition.onresult = (event) => {
+				let transcript = '';
+				for (let i = 0; i < event.results.length; i++) {
+					transcript += event.results[i][0].transcript;
+				}
+				input = transcript;
+			};
+
+			speechRecognition.onerror = (event) => {
+				isListening = false;
+				if (event.error !== 'no-speech') {
+					console.warn('Speech recognition warning:', event.error);
+				}
+			};
+
+			speechRecognition.onend = () => {
+				isListening = false;
+			};
+
+			speechRecognition.start();
+		} catch (err) {
+			console.error('Speech recognition start failed:', err);
+			isListening = false;
+		}
+	}
+
 	async function handleSubmit() {
+		if (isListening && speechRecognition) {
+			try { speechRecognition.stop(); } catch (_) {}
+			isListening = false;
+		}
 		if (!input.trim() || loading) return;
 
 		loading = true;
@@ -1130,15 +1196,27 @@
 			{#if status}
 				<div class="status-bar {status.type}">{status.message}</div>
 			{/if}
-			<div class="glass-input">
+			<div class="glass-input" class:glass-input-listening={isListening}>
 				<input
 					type="text"
 					bind:value={input}
 					onkeydown={handleKeydown}
-					placeholder="2 eggs, a cup of rice and dal..."
+					placeholder={isListening ? 'Listening... speak your meal' : '2 eggs, a cup of rice and dal...'}
 					aria-label="What did you eat?"
 					disabled={loading}
 				/>
+				{#if speechSupported}
+					<button
+						type="button"
+						class="mic-btn"
+						class:listening={isListening}
+						onclick={toggleVoiceInput}
+						aria-label={isListening ? 'Stop voice recording' : 'Voice input'}
+						disabled={loading}
+					>
+						<span class="material-symbols-outlined">{isListening ? 'mic' : 'mic_none'}</span>
+					</button>
+				{/if}
 				<button class="send-btn" onclick={handleSubmit} disabled={loading || !input.trim()} aria-label={loading ? 'Analyzing' : 'Log food'}>
 					{#if loading}
 						<span class="material-symbols-outlined send-spinner">progress_activity</span>
