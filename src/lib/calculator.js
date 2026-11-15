@@ -38,8 +38,7 @@ export const OBJECTIVES = {
 	fat_loss: {
 		id: 'fat_loss',
 		label: 'Lose Fat',
-		desc: 'Healthy calorie deficit with high protein retention',
-		icon: 'trending_down',
+		desc: 'Cut calories, keep protein high so you hold onto muscle',
 		multiplier: 0.80, // 20% deficit
 		proteinPct: 35,
 		carbsPct: 35,
@@ -48,8 +47,7 @@ export const OBJECTIVES = {
 	maintenance: {
 		id: 'maintenance',
 		label: 'Maintain',
-		desc: 'Steady energy, weight stability & peak health',
-		icon: 'balance',
+		desc: 'Eat what you burn. Keep your current weight',
 		multiplier: 1.0, // 100% TDEE
 		proteinPct: 30,
 		carbsPct: 45,
@@ -58,8 +56,7 @@ export const OBJECTIVES = {
 	muscle_gain: {
 		id: 'muscle_gain',
 		label: 'Build Muscle',
-		desc: 'Lean caloric surplus to power hypertrophy',
-		icon: 'trending_up',
+		desc: 'Small surplus to build muscle without gaining fat',
 		multiplier: 1.15, // 15% surplus
 		proteinPct: 30,
 		carbsPct: 50,

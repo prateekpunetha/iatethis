@@ -1251,14 +1251,14 @@
 		{#if showCalibrateBanner}
 			<div class="calibrate-banner" transition:fade={{ duration: 200 }}>
 				<div class="calibrate-banner-left">
-					<span class="material-symbols-outlined calibrate-banner-icon">auto_awesome</span>
+					<span class="material-symbols-outlined calibrate-banner-icon">tune</span>
 					<div class="calibrate-banner-text">
-						<span class="calibrate-banner-title">Calibrate your calorie goals</span>
-						<span class="calibrate-banner-sub">Personalized targets for your height, weight & goals</span>
+						<span class="calibrate-banner-title">Set your daily targets</span>
+						<span class="calibrate-banner-sub">Calculated from your height, weight & activity</span>
 					</div>
 				</div>
 				<div class="calibrate-banner-right">
-					<button type="button" class="calibrate-action-btn" onclick={openCalibrationWizard}>Calibrate</button>
+					<button type="button" class="calibrate-action-btn" onclick={openCalibrationWizard}>Set Targets</button>
 					<button type="button" class="calibrate-dismiss-btn" onclick={dismissCalibrateBanner} aria-label="Dismiss banner">
 						<span class="material-symbols-outlined" style="font-size: 18px;">close</span>
 					</button>
@@ -1877,8 +1877,8 @@
 			<div class="profile-wizard-launcher-left">
 				<span class="material-symbols-outlined profile-wizard-launcher-icon">tune</span>
 				<div>
-					<div class="profile-wizard-launcher-title">Calibrate Calorie Targets</div>
-					<div class="profile-wizard-launcher-sub">Calculate targets from height, weight & goals</div>
+					<div class="profile-wizard-launcher-title">Recalculate Targets</div>
+					<div class="profile-wizard-launcher-sub">Update your daily calories and macros</div>
 				</div>
 			</div>
 			<span class="material-symbols-outlined" style="color: var(--outline); font-size: 20px;">chevron_right</span>
@@ -2075,17 +2075,17 @@
 					<div class="onboarding-step-body" in:fly={{ x: stepDirection * 35, duration: 240, easing: cubicOut }}>
 						<div class="onboarding-header">
 							<h2 class="onboarding-title">Welcome to iatethis</h2>
-							<p class="onboarding-subtitle">Calibrate your daily targets to your body.</p>
+							<p class="onboarding-subtitle">Set up your profile to calculate your daily burn.</p>
 						</div>
 
 						<div class="onboarding-field">
-							<label class="onboarding-label" for="onboarding-name">Your Name</label>
+							<label class="onboarding-label" for="onboarding-name">Name</label>
 							<input
 								id="onboarding-name"
 								type="text"
 								class="onboarding-text-input"
 								bind:value={profileName}
-								placeholder="What should we call you?"
+								placeholder="Your name"
 							/>
 						</div>
 
@@ -2162,7 +2162,7 @@
 					<div class="onboarding-step-body" in:fly={{ x: stepDirection * 35, duration: 240, easing: cubicOut }}>
 						<div class="onboarding-header">
 							<h2 class="onboarding-title">Your Goal & Activity</h2>
-							<p class="onboarding-subtitle">Choose your primary focus and activity tier.</p>
+							<p class="onboarding-subtitle">Pick your goal and how often you work out.</p>
 						</div>
 
 						<div class="onboarding-field">
@@ -2176,7 +2176,7 @@
 									<div class="onboarding-badge">-20%</div>
 									<div class="onboarding-goal-text">
 										<span class="onboarding-goal-title">Fat Loss</span>
-										<span class="onboarding-goal-desc">Caloric deficit with elevated protein to preserve lean muscle</span>
+										<span class="onboarding-goal-desc">Cut calories, keep protein high so you hold onto muscle.</span>
 									</div>
 								</button>
 
@@ -2188,7 +2188,7 @@
 									<div class="onboarding-badge">1.0×</div>
 									<div class="onboarding-goal-text">
 										<span class="onboarding-goal-title">Maintenance</span>
-										<span class="onboarding-goal-desc">Matches your daily energy expenditure for weight stability</span>
+										<span class="onboarding-goal-desc">Eat what you burn. Keep your current weight.</span>
 									</div>
 								</button>
 
@@ -2200,7 +2200,7 @@
 									<div class="onboarding-badge">+15%</div>
 									<div class="onboarding-goal-text">
 										<span class="onboarding-goal-title">Muscle Gain</span>
-										<span class="onboarding-goal-desc">Controlled caloric surplus to fuel hypertrophy and strength</span>
+										<span class="onboarding-goal-desc">Small surplus to build muscle without gaining fat.</span>
 									</div>
 								</button>
 							</div>
@@ -2230,7 +2230,7 @@
 								<span>Back</span>
 							</button>
 							<button type="button" class="onboarding-next-btn" onclick={() => goToStep(3)}>
-								<span>Calculate Plan</span>
+								<span>See Targets</span>
 								<span class="material-symbols-outlined" style="font-size: 18px;">arrow_forward</span>
 							</button>
 						</div>
@@ -2241,7 +2241,7 @@
 					<div class="onboarding-step-body" in:fly={{ x: stepDirection * 35, duration: 240, easing: cubicOut }}>
 						<div class="onboarding-header">
 							<h2 class="onboarding-title">Your Daily Target</h2>
-							<p class="onboarding-subtitle">Custom calibrated for {profileName !== 'You' ? profileName : 'you'}.</p>
+							<p class="onboarding-subtitle">Calculated from your body stats.</p>
 						</div>
 
 						<div class="onboarding-plan-hero">
@@ -2260,7 +2260,7 @@
 						</div>
 
 						<div class="onboarding-macros-card">
-							<span class="onboarding-label">Target Macro Breakdown</span>
+							<span class="onboarding-label">Daily Macros</span>
 							<div class="profile-split-bar onboarding-split-bar" style="margin: 4px 0 8px;">
 								<div style="width: {wizardPlan.proteinPct}%; background: var(--secondary);"></div>
 								<div style="width: {wizardPlan.carbsPct}%; background: var(--tertiary);"></div>
