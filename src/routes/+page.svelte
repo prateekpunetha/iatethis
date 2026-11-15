@@ -470,6 +470,11 @@
 				showInstallBanner = true;
 			}
 		});
+		return () => {
+			if (speechRecognition) {
+				try { speechRecognition.stop(); } catch (_) {}
+			}
+		};
 	});
 
 	async function triggerInstall() {
@@ -499,6 +504,10 @@
 	}
 
 	async function switchTab(tab) {
+		if (isListening && speechRecognition) {
+			try { speechRecognition.stop(); } catch (_) {}
+			isListening = false;
+		}
 		activeTab = tab;
 		if (tab === 'log') {
 			await loadLogData();
