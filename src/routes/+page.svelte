@@ -5,6 +5,7 @@
 	import { parseInput, toGrams, AMBIGUOUS_UNITS, VESSEL_SIZES, VESSEL_ICONS, hasAmbiguousUnit } from '$lib/parser.js';
 	import { cleanupBadAliases, findFood, saveFood, bumpUsage, logMeal, getTodaysMeals, clearTodaysMeals, seedIfEmpty, getAllFoods, deleteMeal, deleteMealItem, getAllMeals, getFrequentFoods, searchFoods, getMealsForDays } from '$lib/db.js';
 	import { SEED_FOODS } from '$lib/seeds.js';
+	import { calculateBMR, calculateTDEE, calculateNutritionPlan, cmToFtIn, ACTIVITY_LEVELS, OBJECTIVES } from '$lib/calculator.js';
 
 	/** Get local date string YYYY-MM-DD */
 	function getLocalDateStr(date = new Date()) {
@@ -273,8 +274,59 @@
 	let profileObjective = $state('maintenance'); // 'muscle_gain' | 'fat_loss' | 'maintenance'
 	let profileWeight = $state(70);
 	let profileTargetWeight = $state(70);
+	let profileHeight = $state(175);
+	let profileAge = $state(25);
+	let profileSex = $state('male'); // 'male' | 'female' | 'other'
+	let profileActivity = $state('moderate'); // 'sedentary' | 'light' | 'moderate' | 'active'
+	let profileCalibrated = $state(false);
 	let profileSaved = $state(false);
 	let profilePicture = $state(null);
+
+	/* Onboarding & Calibration wizard state */
+	let showOnboarding = $state(false);
+	let onboardingStep = $state(1); // 1 = Body, 2 = Goal & Activity, 3 = Plan Preview
+	let showCalibrateBanner = $state(false);
+	let stepDirection = $state(1); // 1 = forward, -1 = back
+	let animatedCal = $state(0);
+
+	function triggerCalorieRollup(target) {
+		const startVal = Math.round(target * 0.55);
+		animatedCal = startVal;
+		const duration = 400; // ms
+		const startTime = performance.now();
+
+		function frame(now) {
+			const elapsed = now - startTime;
+			const progress = Math.min(1, elapsed / duration);
+			// easeOutCubic
+			const ease = 1 - Math.pow(1 - progress, 3);
+			animatedCal = Math.round(startVal + (target - startVal) * ease);
+			if (progress < 1) {
+				requestAnimationFrame(frame);
+			} else {
+				animatedCal = target;
+			}
+		}
+		requestAnimationFrame(frame);
+	}
+
+	function goToStep(nextStep) {
+		stepDirection = nextStep > onboardingStep ? 1 : -1;
+		onboardingStep = nextStep;
+		if (nextStep === 3) {
+			triggerCalorieRollup(wizardPlan.targetCal);
+		}
+	}
+
+	/* Reactively calculate preview plan for wizard */
+	let wizardPlan = $derived(calculateNutritionPlan({
+		weightKg: profileWeight,
+		heightCm: profileHeight,
+		age: profileAge,
+		sex: profileSex,
+		activityLevel: profileActivity,
+		objective: profileObjective
+	}));
 
 	/* Macro slider percentages */
 	let proteinPct = $state(30);
@@ -296,6 +348,11 @@
 				profileObjective = p.objective || 'maintenance';
 				profileWeight = p.weight || 70;
 				profileTargetWeight = p.targetWeight || 70;
+				profileHeight = p.height || 175;
+				profileAge = p.age || 25;
+				profileSex = p.sex || 'male';
+				profileActivity = p.activity || 'moderate';
+				profileCalibrated = !!p.calibrated;
 				proteinPct = p.proteinPct || 30;
 				carbsPct = p.carbsPct || 40;
 				fatPct = p.fatPct || 30;
@@ -316,6 +373,11 @@
 			objective: profileObjective,
 			weight: profileWeight,
 			targetWeight: profileTargetWeight,
+			height: profileHeight,
+			age: profileAge,
+			sex: profileSex,
+			activity: profileActivity,
+			calibrated: profileCalibrated,
 			profilePicture,
 			proteinPct,
 			carbsPct,
@@ -324,6 +386,39 @@
 		localStorage.setItem('iatethis_profile', JSON.stringify(profile));
 		profileSaved = true;
 		setTimeout(() => profileSaved = false, 2000);
+	}
+
+	function applyCalibratedPlan(planToApply = wizardPlan) {
+		goals.cal = planToApply.targetCal;
+		proteinPct = planToApply.proteinPct;
+		carbsPct = planToApply.carbsPct;
+		fatPct = planToApply.fatPct;
+		goals.protein = planToApply.proteinGrams;
+		goals.carbs = planToApply.carbsGrams;
+		goals.fat = planToApply.fatGrams;
+		goals.fiber = planToApply.fiberGrams;
+		profileCalibrated = true;
+
+		saveProfile();
+		localStorage.setItem('iatethis_onboarded', 'true');
+		showOnboarding = false;
+		showCalibrateBanner = false;
+	}
+
+	function skipOnboarding() {
+		localStorage.setItem('iatethis_onboarded', 'true');
+		showOnboarding = false;
+	}
+
+	function openCalibrationWizard() {
+		showOnboarding = true;
+		onboardingStep = 1;
+		stepDirection = 1;
+	}
+
+	function dismissCalibrateBanner() {
+		showCalibrateBanner = false;
+		localStorage.setItem('iatethis_calibrate_dismissed', 'true');
 	}
 
 	function handleProfileUpload(e) {
@@ -444,6 +539,18 @@
 		await cleanupBadAliases();
 		await loadTodaysMeals();
 		dbCount = (await getAllFoods()).length;
+
+		/* Check for onboarding or calibration prompt */
+		const onboarded = localStorage.getItem('iatethis_onboarded');
+		const savedProfile = localStorage.getItem('iatethis_profile');
+		const dismissedCalibrate = localStorage.getItem('iatethis_calibrate_dismissed');
+
+		if (!onboarded && !savedProfile && meals.length === 0) {
+			showOnboarding = true;
+			onboardingStep = 1;
+		} else if (!profileCalibrated && !dismissedCalibrate) {
+			showCalibrateBanner = true;
+		}
 
 		const savedTheme = localStorage.getItem('theme');
 		if (savedTheme) {
@@ -1141,6 +1248,24 @@
 			</div>
 		</section>
 
+		{#if showCalibrateBanner}
+			<div class="calibrate-banner" transition:fade={{ duration: 200 }}>
+				<div class="calibrate-banner-left">
+					<span class="material-symbols-outlined calibrate-banner-icon">auto_awesome</span>
+					<div class="calibrate-banner-text">
+						<span class="calibrate-banner-title">Calibrate your calorie goals</span>
+						<span class="calibrate-banner-sub">Personalized targets for your height, weight & goals</span>
+					</div>
+				</div>
+				<div class="calibrate-banner-right">
+					<button type="button" class="calibrate-action-btn" onclick={openCalibrationWizard}>Calibrate</button>
+					<button type="button" class="calibrate-dismiss-btn" onclick={dismissCalibrateBanner} aria-label="Dismiss banner">
+						<span class="material-symbols-outlined" style="font-size: 18px;">close</span>
+					</button>
+				</div>
+			</div>
+		{/if}
+
 		<!-- Macro Cards Grid -->
 		<section class="macro-grid">
 			<div class="macro-card protein">
@@ -1725,7 +1850,6 @@
 	<main class="main-content">
 		<!-- Profile Card -->
 		<section class="profile-card">
-			<div class="profile-card-glow"></div>
 			<label class="profile-avatar" style="cursor: pointer; overflow: hidden; position: relative;">
 				<input type="file" accept="image/*" style="display: none;" onchange={handleProfileUpload} />
 				{#if profilePicture}
@@ -1745,6 +1869,50 @@
 					bind:value={profileName}
 					placeholder="Your name"
 				/>
+			</div>
+		</section>
+
+		<!-- Wizard Launcher Card -->
+		<div class="profile-wizard-launcher" onclick={openCalibrationWizard} role="button" tabindex="0">
+			<div class="profile-wizard-launcher-left">
+				<span class="material-symbols-outlined profile-wizard-launcher-icon">tune</span>
+				<div>
+					<div class="profile-wizard-launcher-title">Calibrate Calorie Targets</div>
+					<div class="profile-wizard-launcher-sub">Calculate targets from height, weight & goals</div>
+				</div>
+			</div>
+			<span class="material-symbols-outlined" style="color: var(--outline); font-size: 20px;">chevron_right</span>
+		</div>
+
+		<!-- Body Metrics Grid -->
+		<section class="profile-stats-grid">
+			<div class="profile-stat-card">
+				<span class="profile-stat-label">CURRENT WEIGHT</span>
+				<div class="profile-stat-input-wrap">
+					<input type="number" class="profile-stat-input" bind:value={profileWeight} min="20" max="300" />
+					<span class="profile-stat-unit">kg</span>
+				</div>
+			</div>
+			<div class="profile-stat-card">
+				<span class="profile-stat-label">TARGET WEIGHT</span>
+				<div class="profile-stat-input-wrap">
+					<input type="number" class="profile-stat-input target" bind:value={profileTargetWeight} min="20" max="300" />
+					<span class="profile-stat-unit">kg</span>
+				</div>
+			</div>
+			<div class="profile-stat-card">
+				<span class="profile-stat-label">HEIGHT</span>
+				<div class="profile-stat-input-wrap">
+					<input type="number" class="profile-stat-input" bind:value={profileHeight} min="80" max="250" />
+					<span class="profile-stat-unit">cm ({cmToFtIn(profileHeight)})</span>
+				</div>
+			</div>
+			<div class="profile-stat-card">
+				<span class="profile-stat-label">AGE</span>
+				<div class="profile-stat-input-wrap">
+					<input type="number" class="profile-stat-input" bind:value={profileAge} min="12" max="100" />
+					<span class="profile-stat-unit">years</span>
+				</div>
 			</div>
 		</section>
 
@@ -1823,24 +1991,6 @@
 			</div>
 		</section>
 
-		<!-- Weight Cards -->
-		<section class="profile-weight-grid">
-			<div class="profile-weight-card">
-				<span class="profile-weight-label">CURRENT WEIGHT</span>
-				<div class="profile-weight-value-wrap">
-					<input type="number" class="profile-weight-input" bind:value={profileWeight} min="20" max="300" />
-					<span class="profile-weight-unit">kg</span>
-				</div>
-			</div>
-			<div class="profile-weight-card">
-				<span class="profile-weight-label">TARGET WEIGHT</span>
-				<div class="profile-weight-value-wrap">
-					<input type="number" class="profile-weight-input target" bind:value={profileTargetWeight} min="20" max="300" />
-					<span class="profile-weight-unit">kg</span>
-				</div>
-			</div>
-		</section>
-
 		<!-- Fiber Goal -->
 		<section class="profile-fiber-card">
 			<div class="profile-fiber-left">
@@ -1905,4 +2055,261 @@
 			<span class="nav-btn-label">Profile</span>
 		</button>
 	</nav>
+
+	<!-- Onboarding & Calibration Modal -->
+	{#if showOnboarding}
+		<div class="onboarding-overlay" transition:fade={{ duration: 250 }}>
+			<div class="onboarding-modal" transition:fly={{ y: 24, duration: 300, easing: cubicOut }}>
+				<!-- Stepper -->
+				<div class="onboarding-stepper">
+					<div class="onboarding-step-dots">
+						<div class="onboarding-dot {onboardingStep === 1 ? 'active' : onboardingStep > 1 ? 'done' : ''}"></div>
+						<div class="onboarding-dot {onboardingStep === 2 ? 'active' : onboardingStep > 2 ? 'done' : ''}"></div>
+						<div class="onboarding-dot {onboardingStep === 3 ? 'active' : ''}"></div>
+					</div>
+					<span class="onboarding-step-label">Step {onboardingStep} of 3</span>
+				</div>
+
+				{#if onboardingStep === 1}
+					<!-- STEP 1: Body Metrics & Basics -->
+					<div class="onboarding-step-body" in:fly={{ x: stepDirection * 35, duration: 240, easing: cubicOut }}>
+						<div class="onboarding-header">
+							<h2 class="onboarding-title">Welcome to iatethis</h2>
+							<p class="onboarding-subtitle">Calibrate your daily targets to your body.</p>
+						</div>
+
+						<div class="onboarding-field">
+							<label class="onboarding-label" for="onboarding-name">Your Name</label>
+							<input
+								id="onboarding-name"
+								type="text"
+								class="onboarding-text-input"
+								bind:value={profileName}
+								placeholder="What should we call you?"
+							/>
+						</div>
+
+						<div class="onboarding-field">
+							<span class="onboarding-label">Gender</span>
+							<div class="onboarding-sex-grid">
+								<button
+									type="button"
+									class="onboarding-pill-btn {profileSex === 'male' ? 'active' : ''}"
+									onclick={() => profileSex = 'male'}
+								>Male</button>
+								<button
+									type="button"
+									class="onboarding-pill-btn {profileSex === 'female' ? 'active' : ''}"
+									onclick={() => profileSex = 'female'}
+								>Female</button>
+								<button
+									type="button"
+									class="onboarding-pill-btn {profileSex === 'other' ? 'active' : ''}"
+									onclick={() => profileSex = 'other'}
+								>Other</button>
+							</div>
+						</div>
+
+						<div class="onboarding-metric-row">
+							<div class="onboarding-metric-card">
+								<span class="onboarding-label">Height</span>
+								<div class="onboarding-metric-input-wrap">
+									<input type="number" class="onboarding-metric-input" bind:value={profileHeight} min="80" max="250" />
+									<span class="onboarding-metric-unit">cm</span>
+								</div>
+								<span class="onboarding-metric-helper">{cmToFtIn(profileHeight)}</span>
+							</div>
+
+							<div class="onboarding-metric-card">
+								<span class="onboarding-label">Weight</span>
+								<div class="onboarding-metric-input-wrap">
+									<input type="number" class="onboarding-metric-input" bind:value={profileWeight} min="20" max="300" />
+									<span class="onboarding-metric-unit">kg</span>
+								</div>
+								<span class="onboarding-metric-helper">Target: {profileTargetWeight || profileWeight}kg</span>
+							</div>
+						</div>
+
+						<div class="onboarding-metric-row">
+							<div class="onboarding-metric-card">
+								<span class="onboarding-label">Age</span>
+								<div class="onboarding-metric-input-wrap">
+									<input type="number" class="onboarding-metric-input" bind:value={profileAge} min="12" max="100" />
+									<span class="onboarding-metric-unit">years</span>
+								</div>
+							</div>
+
+							<div class="onboarding-metric-card">
+								<span class="onboarding-label">Target Weight</span>
+								<div class="onboarding-metric-input-wrap">
+									<input type="number" class="onboarding-metric-input" bind:value={profileTargetWeight} min="20" max="300" />
+									<span class="onboarding-metric-unit">kg</span>
+								</div>
+							</div>
+						</div>
+
+						<div class="onboarding-actions">
+							<button type="button" class="onboarding-skip-btn" onclick={skipOnboarding}>Skip</button>
+							<button type="button" class="onboarding-next-btn" onclick={() => goToStep(2)}>
+								<span>Next: Goals</span>
+								<span class="material-symbols-outlined" style="font-size: 18px;">arrow_forward</span>
+							</button>
+						</div>
+					</div>
+
+				{:else if onboardingStep === 2}
+					<!-- STEP 2: Goal & Activity Level -->
+					<div class="onboarding-step-body" in:fly={{ x: stepDirection * 35, duration: 240, easing: cubicOut }}>
+						<div class="onboarding-header">
+							<h2 class="onboarding-title">Your Goal & Activity</h2>
+							<p class="onboarding-subtitle">Choose your primary focus and activity tier.</p>
+						</div>
+
+						<div class="onboarding-field">
+							<span class="onboarding-label">Primary Goal</span>
+							<div class="onboarding-goals-list">
+								<button
+									type="button"
+									class="onboarding-goal-card {profileObjective === 'fat_loss' ? 'active' : ''}"
+									onclick={() => profileObjective = 'fat_loss'}
+								>
+									<div class="onboarding-goal-icon">
+										<span class="material-symbols-outlined">trending_down</span>
+									</div>
+									<div class="onboarding-goal-text">
+										<span class="onboarding-goal-title">Lose Fat</span>
+										<span class="onboarding-goal-desc">20% deficit with higher protein retention</span>
+									</div>
+								</button>
+
+								<button
+									type="button"
+									class="onboarding-goal-card {profileObjective === 'maintenance' ? 'active' : ''}"
+									onclick={() => profileObjective = 'maintenance'}
+								>
+									<div class="onboarding-goal-icon">
+										<span class="material-symbols-outlined">balance</span>
+									</div>
+									<div class="onboarding-goal-text">
+										<span class="onboarding-goal-title">Maintain Weight</span>
+										<span class="onboarding-goal-desc">Steady energy balance & performance</span>
+									</div>
+								</button>
+
+								<button
+									type="button"
+									class="onboarding-goal-card {profileObjective === 'muscle_gain' ? 'active' : ''}"
+									onclick={() => profileObjective = 'muscle_gain'}
+								>
+									<div class="onboarding-goal-icon">
+										<span class="material-symbols-outlined">trending_up</span>
+									</div>
+									<div class="onboarding-goal-text">
+										<span class="onboarding-goal-title">Build Muscle</span>
+										<span class="onboarding-goal-desc">15% surplus to power strength & growth</span>
+									</div>
+								</button>
+							</div>
+						</div>
+
+						<div class="onboarding-field">
+							<span class="onboarding-label">Daily Activity Level</span>
+							<div class="onboarding-activity-grid">
+								{#each Object.values(ACTIVITY_LEVELS) as act}
+									<button
+										type="button"
+										class="onboarding-activity-card {profileActivity === act.id ? 'active' : ''}"
+										onclick={() => profileActivity = act.id}
+									>
+										<span class="material-symbols-outlined">{act.icon}</span>
+										<span class="onboarding-activity-name">{act.label}</span>
+										<span class="onboarding-activity-desc">{act.desc}</span>
+									</button>
+								{/each}
+							</div>
+						</div>
+
+						<div class="onboarding-actions">
+							<button type="button" class="onboarding-back-btn" onclick={() => goToStep(1)}>
+								<span>Back</span>
+							</button>
+							<button type="button" class="onboarding-next-btn" onclick={() => goToStep(3)}>
+								<span>Calculate Plan</span>
+								<span class="material-symbols-outlined" style="font-size: 18px;">arrow_forward</span>
+							</button>
+						</div>
+					</div>
+
+				{:else if onboardingStep === 3}
+					<!-- STEP 3: Plan Preview & Confirmation -->
+					<div class="onboarding-step-body" in:fly={{ x: stepDirection * 35, duration: 240, easing: cubicOut }}>
+						<div class="onboarding-header">
+							<h2 class="onboarding-title">Your Daily Target</h2>
+							<p class="onboarding-subtitle">Custom calibrated for {profileName !== 'You' ? profileName : 'you'}.</p>
+						</div>
+
+						<div class="onboarding-plan-hero">
+							<span class="onboarding-plan-tag">
+								{wizardPlan.objectiveLabel} • {wizardPlan.diffFromMaintenance > 0 ? `+${wizardPlan.diffFromMaintenance}` : wizardPlan.diffFromMaintenance} kcal
+							</span>
+							<div class="onboarding-plan-cal">
+								{(animatedCal || wizardPlan.targetCal).toLocaleString()}
+								<span class="onboarding-plan-unit">kcal / day</span>
+							</div>
+							<div class="onboarding-plan-stats-row">
+								<span>Base burn: {wizardPlan.bmr} kcal</span>
+								<span>•</span>
+								<span>Maintenance: {wizardPlan.tdee} kcal</span>
+							</div>
+						</div>
+
+						<div class="onboarding-macros-card">
+							<span class="onboarding-label">Target Macro Breakdown</span>
+							<div class="profile-split-bar onboarding-split-bar" style="margin: 4px 0 8px;">
+								<div style="width: {wizardPlan.proteinPct}%; background: var(--secondary);"></div>
+								<div style="width: {wizardPlan.carbsPct}%; background: var(--tertiary);"></div>
+								<div style="width: {wizardPlan.fatPct}%; background: var(--error);"></div>
+							</div>
+							<div class="onboarding-macro-row">
+								<div class="onboarding-macro-col">
+									<span class="onboarding-macro-name">
+										<span class="profile-dot" style="background: var(--secondary); width: 6px; height: 6px;"></span>
+										Protein
+									</span>
+									<span class="onboarding-macro-grams">{wizardPlan.proteinGrams}g</span>
+									<span class="onboarding-macro-pct">{wizardPlan.proteinPct}%</span>
+								</div>
+								<div class="onboarding-macro-col">
+									<span class="onboarding-macro-name">
+										<span class="profile-dot" style="background: var(--tertiary); width: 6px; height: 6px;"></span>
+										Carbs
+									</span>
+									<span class="onboarding-macro-grams">{wizardPlan.carbsGrams}g</span>
+									<span class="onboarding-macro-pct">{wizardPlan.carbsPct}%</span>
+								</div>
+								<div class="onboarding-macro-col">
+									<span class="onboarding-macro-name">
+										<span class="profile-dot" style="background: var(--error); width: 6px; height: 6px;"></span>
+										Fat
+									</span>
+									<span class="onboarding-macro-grams">{wizardPlan.fatGrams}g</span>
+									<span class="onboarding-macro-pct">{wizardPlan.fatPct}%</span>
+								</div>
+							</div>
+						</div>
+
+						<div class="onboarding-actions">
+							<button type="button" class="onboarding-back-btn" onclick={() => goToStep(2)}>
+								<span>Adjust</span>
+							</button>
+							<button type="button" class="onboarding-next-btn" onclick={() => applyCalibratedPlan(wizardPlan)}>
+								<span>Start Tracking</span>
+								<span class="material-symbols-outlined" style="font-size: 18px;">check</span>
+							</button>
+						</div>
+					</div>
+				{/if}
+			</div>
+		</div>
+	{/if}
 </div>
