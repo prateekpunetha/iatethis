@@ -7,30 +7,30 @@ export const ACTIVITY_LEVELS = {
 	sedentary: {
 		id: 'sedentary',
 		label: 'Sedentary',
-		desc: 'Desk job, little or no exercise',
-		multiplier: 1.2,
-		icon: 'chair'
+		tag: '0–1d',
+		desc: 'Desk job, light steps',
+		multiplier: 1.2
 	},
 	light: {
 		id: 'light',
 		label: 'Lightly Active',
-		desc: 'Exercise or walking 1–3 days/wk',
-		multiplier: 1.375,
-		icon: 'directions_walk'
+		tag: '1–2d',
+		desc: 'Walking or light workouts',
+		multiplier: 1.375
 	},
 	moderate: {
 		id: 'moderate',
 		label: 'Moderately Active',
-		desc: 'Active sports or gym 3–5 days/wk',
-		multiplier: 1.55,
-		icon: 'fitness_center'
+		tag: '3–5d',
+		desc: 'Gym or active training',
+		multiplier: 1.55
 	},
 	active: {
 		id: 'active',
 		label: 'Very Active',
-		desc: 'Hard training or physical job 6–7 days/wk',
-		multiplier: 1.725,
-		icon: 'bolt'
+		tag: '6–7d',
+		desc: 'Hard workouts or physical job',
+		multiplier: 1.725
 	}
 };
 

@@ -2173,12 +2173,10 @@
 									class="onboarding-goal-card {profileObjective === 'fat_loss' ? 'active' : ''}"
 									onclick={() => profileObjective = 'fat_loss'}
 								>
-									<div class="onboarding-goal-icon">
-										<span class="material-symbols-outlined">trending_down</span>
-									</div>
+									<div class="onboarding-badge">-20%</div>
 									<div class="onboarding-goal-text">
-										<span class="onboarding-goal-title">Lose Fat</span>
-										<span class="onboarding-goal-desc">20% deficit with higher protein retention</span>
+										<span class="onboarding-goal-title">Fat Loss</span>
+										<span class="onboarding-goal-desc">Caloric deficit with elevated protein to preserve lean muscle</span>
 									</div>
 								</button>
 
@@ -2187,12 +2185,10 @@
 									class="onboarding-goal-card {profileObjective === 'maintenance' ? 'active' : ''}"
 									onclick={() => profileObjective = 'maintenance'}
 								>
-									<div class="onboarding-goal-icon">
-										<span class="material-symbols-outlined">balance</span>
-									</div>
+									<div class="onboarding-badge">1.0×</div>
 									<div class="onboarding-goal-text">
-										<span class="onboarding-goal-title">Maintain Weight</span>
-										<span class="onboarding-goal-desc">Steady energy balance & performance</span>
+										<span class="onboarding-goal-title">Maintenance</span>
+										<span class="onboarding-goal-desc">Matches your daily energy expenditure for weight stability</span>
 									</div>
 								</button>
 
@@ -2201,12 +2197,10 @@
 									class="onboarding-goal-card {profileObjective === 'muscle_gain' ? 'active' : ''}"
 									onclick={() => profileObjective = 'muscle_gain'}
 								>
-									<div class="onboarding-goal-icon">
-										<span class="material-symbols-outlined">trending_up</span>
-									</div>
+									<div class="onboarding-badge">+15%</div>
 									<div class="onboarding-goal-text">
-										<span class="onboarding-goal-title">Build Muscle</span>
-										<span class="onboarding-goal-desc">15% surplus to power strength & growth</span>
+										<span class="onboarding-goal-title">Muscle Gain</span>
+										<span class="onboarding-goal-desc">Controlled caloric surplus to fuel hypertrophy and strength</span>
 									</div>
 								</button>
 							</div>
@@ -2221,9 +2215,11 @@
 										class="onboarding-activity-card {profileActivity === act.id ? 'active' : ''}"
 										onclick={() => profileActivity = act.id}
 									>
-										<span class="material-symbols-outlined">{act.icon}</span>
-										<span class="onboarding-activity-name">{act.label}</span>
-										<span class="onboarding-activity-desc">{act.desc}</span>
+										<div class="onboarding-chip-top">
+											<span class="onboarding-chip-name">{act.label}</span>
+											<span class="onboarding-chip-tag">{act.tag}</span>
+										</div>
+										<span class="onboarding-chip-desc">{act.desc}</span>
 									</button>
 								{/each}
 							</div>
