@@ -2,6 +2,7 @@
 	import { onMount, tick } from 'svelte';
 	import { fade, fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
+	import { Spring, prefersReducedMotion } from 'svelte/motion';
 	import { parseInput, toGrams, AMBIGUOUS_UNITS, VESSEL_SIZES, VESSEL_ICONS, hasAmbiguousUnit } from '$lib/parser.js';
 	import { cleanupBadAliases, findFood, saveFood, bumpUsage, logMeal, getTodaysMeals, clearTodaysMeals, seedIfEmpty, getAllFoods, deleteMeal, deleteMealItem, getAllMeals, getFrequentFoods, searchFoods, getMealsForDays } from '$lib/db.js';
 	import { SEED_FOODS } from '$lib/seeds.js';
@@ -27,6 +28,48 @@
 	let removingItems = $state(new Set());
 	let theme = $state('dark');
 	let activeTab = $state('daily');
+
+	const NAV_TABS = [
+		{ id: 'daily', label: 'Daily', icon: 'dashboard' },
+		{ id: 'log', label: 'Log', icon: 'list_alt' },
+		{ id: 'insights', label: 'Insights', icon: 'insights' },
+		{ id: 'profile', label: 'Profile', icon: 'person' }
+	];
+
+	/* Travelling liquid-glass lens physics for bottom navigation */
+	const navLens = new Spring(0, { stiffness: 0.2, damping: 0.74, precision: 0.002 });
+	const navSwell = new Spring(1, { stiffness: 0.26, damping: 0.62, precision: 0.002 });
+	/** @type {HTMLDivElement | null} */
+	let navTrackEl = $state(null);
+	let isNavPressed = $state(false);
+	let isNavDragging = $state(false);
+	/** @type {number | null} */
+	let navDragPointerId = null;
+	let navDragStartX = 0;
+	let suppressNextNavClick = false;
+	let navGlint = $state({ visible: false, x: 0 });
+
+	let navClampedPos = $derived(Math.max(0, Math.min(NAV_TABS.length - 1, navLens.current)));
+	let navClipLeft = $derived((navClampedPos / NAV_TABS.length) * 100);
+	let navClipRight = $derived(((NAV_TABS.length - 1 - navClampedPos) / NAV_TABS.length) * 100);
+	let navLensRightEdge = $derived(100 - navClipRight);
+	let navBaseClipPath = $derived(
+		`polygon(evenodd, 0% 0%, 100% 0%, 100% 100%, 0% 100%, 0% 0%, ${navClipLeft}% 0%, ${navClipLeft}% 100%, ${navLensRightEdge}% 100%, ${navLensRightEdge}% 0%, ${navClipLeft}% 0%)`
+	);
+	let navTravelStretch = $derived(
+		prefersReducedMotion.current ? 0 : Math.min(0.1, Math.abs(navLens.target - navLens.current) * 0.06)
+	);
+	let navLensScaleX = $derived(prefersReducedMotion.current ? 1 : navSwell.current + navTravelStretch);
+	let navLensScaleY = $derived(prefersReducedMotion.current ? 1 : navSwell.current - navTravelStretch * 0.35);
+
+	$effect(() => {
+		if (!isNavDragging) {
+			const idx = NAV_TABS.findIndex(t => t.id === activeTab);
+			if (idx >= 0) {
+				navLens.set(idx, prefersReducedMotion.current ? { instant: true } : undefined);
+			}
+		}
+	});
 
 	/* Log tab state */
 	let searchQuery = $state('');
@@ -623,6 +666,93 @@
 			insightsMeals = await getMealsForDays(7);
 		allMeals = await getAllMeals();
 		}
+	}
+
+	/** @param {number} clientX */
+	function pointerToNavPos(clientX) {
+		if (!navTrackEl) return 0;
+		const rect = navTrackEl.getBoundingClientRect();
+		if (rect.width <= 0) return 0;
+		const slotWidth = rect.width / NAV_TABS.length;
+		const raw = (clientX - rect.left - slotWidth * 0.5) / slotWidth;
+		const maxIdx = NAV_TABS.length - 1;
+		/* Rubber-band slightly past the outer slots */
+		if (raw < 0) return -Math.min(0.18, Math.abs(raw) * 0.25);
+		if (raw > maxIdx) return maxIdx + Math.min(0.18, (raw - maxIdx) * 0.25);
+		return raw;
+	}
+
+	/** @param {PointerEvent} e */
+	function handleNavGlintMove(e) {
+		if (e.pointerType !== 'mouse' || prefersReducedMotion.current) return;
+		const rect = /** @type {HTMLElement} */ (e.currentTarget).getBoundingClientRect();
+		navGlint = { visible: true, x: e.clientX - rect.left };
+	}
+
+	/** @param {PointerEvent} e */
+	function handleNavPointerDown(e) {
+		if (e.button !== 0 && e.pointerType === 'mouse') return;
+		navDragPointerId = e.pointerId;
+		navDragStartX = e.clientX;
+		isNavPressed = true;
+		if (!prefersReducedMotion.current) {
+			navSwell.target = 1.05;
+		}
+	}
+
+	/** @param {PointerEvent} e */
+	function handleNavTrackMove(e) {
+		if (navDragPointerId !== e.pointerId || !navTrackEl) return;
+		const moved = Math.abs(e.clientX - navDragStartX);
+		if (!isNavDragging && moved > 8 && !prefersReducedMotion.current) {
+			isNavDragging = true;
+			try { navTrackEl.setPointerCapture(e.pointerId); } catch (_) {}
+		}
+		if (isNavDragging) {
+			navLens.set(pointerToNavPos(e.clientX), { instant: true });
+		}
+	}
+
+	/**
+	 * @param {PointerEvent} e
+	 * @param {boolean} shouldCommit
+	 */
+	function finishNavPointer(e, shouldCommit) {
+		if (navDragPointerId !== e.pointerId) return;
+		const wasDragging = isNavDragging;
+		isNavPressed = false;
+		isNavDragging = false;
+		navDragPointerId = null;
+		navSwell.set(1, prefersReducedMotion.current ? { instant: true } : undefined);
+		if (navTrackEl) {
+			try {
+				if (navTrackEl.hasPointerCapture(e.pointerId)) {
+					navTrackEl.releasePointerCapture(e.pointerId);
+				}
+			} catch (_) {}
+		}
+		if (wasDragging) {
+			suppressNextNavClick = true;
+			setTimeout(() => { suppressNextNavClick = false; }, 100);
+			if (shouldCommit) {
+				const targetIdx = Math.max(0, Math.min(NAV_TABS.length - 1, Math.round(pointerToNavPos(e.clientX))));
+				const targetTab = NAV_TABS[targetIdx];
+				if (targetTab && targetTab.id !== activeTab) {
+					switchTab(targetTab.id);
+				} else {
+					navLens.set(targetIdx, prefersReducedMotion.current ? { instant: true } : undefined);
+				}
+			} else {
+				const idx = NAV_TABS.findIndex(t => t.id === activeTab);
+				navLens.set(Math.max(0, idx), prefersReducedMotion.current ? { instant: true } : undefined);
+			}
+		}
+	}
+
+	/** @param {string} tabId */
+	function handleNavClick(tabId) {
+		if (suppressNextNavClick) return;
+		switchTab(tabId);
 	}
 
 	async function loadLogData() {
@@ -1524,8 +1654,15 @@
 		<section class="log-history-header">
 			<h2 class="text-headline-md">Log History</h2>
 			<div class="view-toggle" role="tablist" aria-label="History view">
-				<button class:on={!calendarView} onclick={() => calendarView = false} role="tab" aria-selected={!calendarView}>Week</button>
-				<button class:on={calendarView} onclick={() => calendarView = true} role="tab" aria-selected={calendarView}>Month</button>
+				<div class="view-toggle-track">
+					<span
+						class="view-toggle-lens"
+						style:transform="translate3d({calendarView ? '100%' : '0%'}, 0, 0)"
+						aria-hidden="true"
+					></span>
+					<button class:on={!calendarView} onclick={() => calendarView = false} role="tab" aria-selected={!calendarView}>Week</button>
+					<button class:on={calendarView} onclick={() => calendarView = true} role="tab" aria-selected={calendarView}>Month</button>
+				</div>
 			</div>
 		</section>
 
@@ -2037,23 +2174,72 @@
 	{/if}
 
 	<!-- Bottom Navigation Bar -->
-	<nav class="bottom-nav">
-		<button class="nav-btn {activeTab === 'daily' ? 'active' : ''}" aria-label="Daily" onclick={() => switchTab('daily')}>
-			<span class="material-symbols-outlined">dashboard</span>
-			<span class="nav-btn-label">Daily</span>
-		</button>
-		<button class="nav-btn {activeTab === 'log' ? 'active' : ''}" aria-label="Log" onclick={() => switchTab('log')}>
-			<span class="material-symbols-outlined">list_alt</span>
-			<span class="nav-btn-label">Log</span>
-		</button>
-		<button class="nav-btn {activeTab === 'insights' ? 'active' : ''}" aria-label="Insights" onclick={() => switchTab('insights')}>
-			<span class="material-symbols-outlined">insights</span>
-			<span class="nav-btn-label">Insights</span>
-		</button>
-		<button class="nav-btn {activeTab === 'profile' ? 'active' : ''}" aria-label="Profile" onclick={() => switchTab('profile')}>
-			<span class="material-symbols-outlined">person</span>
-			<span class="nav-btn-label">Profile</span>
-		</button>
+	<nav
+		class="bottom-nav"
+		class:is-pressed={isNavPressed}
+		aria-label="Primary navigation"
+		onpointermove={handleNavGlintMove}
+		onpointerleave={() => { navGlint = { ...navGlint, visible: false }; }}
+	>
+		<div
+			class="bottom-nav-glint"
+			style:opacity={navGlint.visible ? 1 : 0}
+			style:transform="translate3d({navGlint.x}px, 0, 0)"
+			aria-hidden="true"
+		></div>
+
+		<div
+			class="bottom-nav-track"
+			role="group"
+			aria-label="Navigation tabs"
+			bind:this={navTrackEl}
+			onpointerdown={handleNavPointerDown}
+			onpointermove={handleNavTrackMove}
+			onpointerup={(e) => finishNavPointer(e, true)}
+			onpointercancel={(e) => finishNavPointer(e, false)}
+		>
+			<div
+				class="nav-glass-lens"
+				style:transform="translate3d({navLens.current * 100}%, 0, 0) scale({navLensScaleX}, {navLensScaleY})"
+				aria-hidden="true"
+			></div>
+
+			{#each NAV_TABS as tab}
+				<button
+					type="button"
+					class="nav-btn nav-btn-hit {activeTab === tab.id ? 'active' : ''}"
+					aria-label={tab.label}
+					aria-current={activeTab === tab.id ? 'page' : undefined}
+					onclick={() => handleNavClick(tab.id)}
+				></button>
+			{/each}
+
+			<div
+				class="nav-btn-base"
+				style:clip-path={navBaseClipPath}
+				aria-hidden="true"
+			>
+				{#each NAV_TABS as tab}
+					<div class="nav-btn">
+						<span class="material-symbols-outlined">{tab.icon}</span>
+						<span class="nav-btn-label">{tab.label}</span>
+					</div>
+				{/each}
+			</div>
+
+			<div
+				class="nav-btn-overlay"
+				style:clip-path="inset(0 {navClipRight}% 0 {navClipLeft}% round 9999px)"
+				aria-hidden="true"
+			>
+				{#each NAV_TABS as tab}
+					<div class="nav-btn nav-btn-lit">
+						<span class="material-symbols-outlined">{tab.icon}</span>
+						<span class="nav-btn-label">{tab.label}</span>
+					</div>
+				{/each}
+			</div>
+		</div>
 	</nav>
 
 	<!-- Onboarding & Calibration Modal -->
