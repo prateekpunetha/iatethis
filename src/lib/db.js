@@ -107,30 +107,43 @@ export async function logMeal(items, rawInput = '') {
 }
 
 /**
- * Delete a specific meal
+ * Delete a specific meal and return any synced Google Health dataPoint names.
  * @param {number} id
+ * @returns {Promise<string[]>}
  */
 export async function deleteMeal(id) {
 	const db = await getDB();
+	const meal = await db.get('meals', id);
+	const pointNames = (meal?.items || [])
+		.map(/** @param {any} it */ (it) => it?.health_point_name)
+		.filter(Boolean);
 	await db.delete('meals', id);
+	return pointNames;
 }
 
 /**
- * Delete a single item from a meal
+ * Delete a single item from a meal and return its Google Health dataPoint name if synced.
  * @param {number} mealId
  * @param {number} itemIdx
+ * @returns {Promise<string[]>}
  */
 export async function deleteMealItem(mealId, itemIdx) {
 	const db = await getDB();
 	const meal = await db.get('meals', mealId);
+	/** @type {string[]} */
+	const pointNames = [];
 	if (meal) {
-		meal.items.splice(itemIdx, 1);
+		const [removed] = meal.items.splice(itemIdx, 1);
+		if (removed?.health_point_name) {
+			pointNames.push(removed.health_point_name);
+		}
 		if (meal.items.length === 0) {
 			await db.delete('meals', mealId);
 		} else {
 			await db.put('meals', meal);
 		}
 	}
+	return pointNames;
 }
 
 /** Get all meals for today */
@@ -245,16 +258,22 @@ export async function seedIfEmpty(foods) {
 	}
 }
 
-/** Delete all meals for today */
+/** Delete all meals for today and return any synced Google Health dataPoint names. */
 export async function clearTodaysMeals() {
 	const db = await getDB();
 	const today = getLocalDateStr();
 	const all = await db.getAllFromIndex('meals', 'date', today);
+	/** @type {string[]} */
+	const pointNames = [];
 	const tx = db.transaction('meals', 'readwrite');
 	for (const meal of all) {
+		for (const item of (meal.items || [])) {
+			if (item?.health_point_name) pointNames.push(item.health_point_name);
+		}
 		tx.store.delete(meal.id);
 	}
 	await tx.done;
+	return pointNames;
 }
 
 /**
@@ -337,4 +356,52 @@ export async function cleanupBadAliases() {
 	}
 	await tx.done;
 	return changed;
+}
+
+/**
+ * Get logged meals from the last N days that have not yet synced to Google Health.
+ * @param {number} [days]
+ */
+export async function getUnsyncedMeals(days = 7) {
+	const db = await getDB();
+	const all = await db.getAll('meals');
+	const cutoff = new Date();
+	cutoff.setDate(cutoff.getDate() - days);
+	cutoff.setHours(0, 0, 0, 0);
+	return all
+		.filter(m => !m.synced_to_health && Array.isArray(m.items) && m.items.length > 0 && new Date(m.logged_at).getTime() >= cutoff.getTime())
+		.sort((a, b) => new Date(a.logged_at).getTime() - new Date(b.logged_at).getTime());
+}
+
+/**
+ * Save returned Google Health dataPoint resource names onto synced items.
+ * @param {(number | { id: number, fullySynced?: boolean, dataPointNames?: (string | null)[] })[]} syncedEntries
+ */
+export async function markMealsSyncedToHealth(syncedEntries) {
+	if (!Array.isArray(syncedEntries) || syncedEntries.length === 0) return;
+	const db = await getDB();
+	const tx = db.transaction('meals', 'readwrite');
+	const nowIso = new Date().toISOString();
+	for (const entry of syncedEntries) {
+		const id = typeof entry === 'object' ? entry.id : entry;
+		const meal = await tx.store.get(id);
+		if (!meal) continue;
+
+		if (typeof entry === 'object' && Array.isArray(entry.dataPointNames) && Array.isArray(meal.items)) {
+			/* Map returned point names back to items that did not already have one */
+			let ptr = 0;
+			for (const item of meal.items) {
+				if (!item.health_point_name) {
+					const pointName = entry.dataPointNames[ptr++];
+					if (pointName) item.health_point_name = pointName;
+				}
+			}
+			meal.synced_to_health = entry.fullySynced !== false;
+		} else {
+			meal.synced_to_health = true;
+		}
+		meal.health_synced_at = nowIso;
+		await tx.store.put(meal);
+	}
+	await tx.done;
 }

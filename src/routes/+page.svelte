@@ -4,7 +4,7 @@
 	import { cubicOut } from 'svelte/easing';
 	import { Spring, prefersReducedMotion } from 'svelte/motion';
 	import { parseInput, toGrams, AMBIGUOUS_UNITS, VESSEL_SIZES, VESSEL_ICONS, hasAmbiguousUnit } from '$lib/parser.js';
-	import { cleanupBadAliases, findFood, saveFood, bumpUsage, logMeal, getTodaysMeals, clearTodaysMeals, seedIfEmpty, getAllFoods, deleteMeal, deleteMealItem, getAllMeals, getFrequentFoods, searchFoods, getMealsForDays } from '$lib/db.js';
+	import { cleanupBadAliases, findFood, saveFood, bumpUsage, logMeal, getTodaysMeals, clearTodaysMeals, seedIfEmpty, getAllFoods, deleteMeal, deleteMealItem, getAllMeals, getFrequentFoods, searchFoods, getMealsForDays, getUnsyncedMeals, markMealsSyncedToHealth } from '$lib/db.js';
 	import { SEED_FOODS } from '$lib/seeds.js';
 	import { calculateBMR, calculateTDEE, calculateNutritionPlan, cmToFtIn, ACTIVITY_LEVELS, OBJECTIVES } from '$lib/calculator.js';
 
@@ -96,6 +96,171 @@
 	let summaryText = $state('');
 	let summaryLoading = $state(false);
 	let summaryError = $state('');
+
+	/* Google Health (Fitbit Air) sync state */
+	let healthConfigured = $state(false);
+	let healthConnected = $state(false);
+	let healthSyncing = $state(false);
+	let healthPendingCount = $state(0);
+	let healthMessage = $state('');
+	let healthError = $state('');
+
+	async function refreshHealthStatus() {
+		try {
+			const pending = await getUnsyncedMeals(7);
+			healthPendingCount = pending.length;
+		} catch {
+			healthPendingCount = 0;
+		}
+
+		try {
+			const res = await fetch('/api/health/status');
+			if (res.ok) {
+				const data = await res.json();
+				healthConfigured = Boolean(data.configured);
+				healthConnected = Boolean(data.connected);
+			}
+		} catch {
+			/* Ignore offline status check errors */
+		}
+	}
+
+	const HEALTH_PENDING_DELETES_KEY = 'iatethis_health_pending_deletes';
+
+	/** @returns {string[]} */
+	function getQueuedHealthDeletes() {
+		try {
+			const raw = localStorage.getItem(HEALTH_PENDING_DELETES_KEY);
+			const parsed = raw ? JSON.parse(raw) : [];
+			return Array.isArray(parsed) ? parsed : [];
+		} catch {
+			return [];
+		}
+	}
+
+	/** @param {string[]} names */
+	function setQueuedHealthDeletes(names) {
+		try {
+			if (names.length === 0) {
+				localStorage.removeItem(HEALTH_PENDING_DELETES_KEY);
+			} else {
+				localStorage.setItem(HEALTH_PENDING_DELETES_KEY, JSON.stringify(names));
+			}
+		} catch {
+			/* Ignore storage errors */
+		}
+	}
+
+	/** @param {string[]} names */
+	async function deleteHealthPoints(names = []) {
+		const merged = Array.from(new Set([...getQueuedHealthDeletes(), ...names.filter(Boolean)]));
+		if (merged.length === 0) return;
+
+		if (!healthConnected || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+			setQueuedHealthDeletes(merged);
+			return;
+		}
+
+		try {
+			const res = await fetch('/api/health/delete', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ names: merged })
+			});
+
+			if (res.ok) {
+				setQueuedHealthDeletes([]);
+			} else if (res.status === 401) {
+				healthConnected = false;
+				setQueuedHealthDeletes(merged);
+			} else {
+				setQueuedHealthDeletes(merged);
+			}
+		} catch {
+			setQueuedHealthDeletes(merged);
+		}
+	}
+
+	/**
+	 * Push unsynced meals (or a specific newly logged list) to Google Health API.
+	 * @param {any[] | null} [explicitMeals]
+	 */
+	async function syncMealsToHealth(explicitMeals = null) {
+		if (!healthConnected || healthSyncing) return;
+		if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+		healthSyncing = true;
+		healthError = '';
+		try {
+			await deleteHealthPoints([]);
+			const targetMeals = explicitMeals || (await getUnsyncedMeals(7));
+			const mealsToSend = targetMeals
+				.map(m => ({
+					id: m.id,
+					logged_at: m.logged_at,
+					items: (m.items || []).filter(/** @param {any} it */ (it) => !it?.health_point_name)
+				}))
+				.filter(m => m.items.length > 0);
+
+			if (!mealsToSend.length) {
+				healthPendingCount = 0;
+				return;
+			}
+
+			const utcOffsetSeconds = -new Date().getTimezoneOffset() * 60;
+			const res = await fetch('/api/health/sync', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					meals: mealsToSend,
+					utcOffsetSeconds
+				})
+			});
+
+			if (res.status === 401) {
+				healthConnected = false;
+				healthError = 'Session expired. Reconnect Google Health.';
+				return;
+			}
+
+			const data = await res.json().catch(() => ({}));
+			if (!res.ok) {
+				healthError = data.error || 'Could not sync with Google Health.';
+				return;
+			}
+
+			if (Array.isArray(data.syncedMeals) && data.syncedMeals.length > 0) {
+				await markMealsSyncedToHealth(data.syncedMeals);
+			} else if (Array.isArray(data.syncedMealIds) && data.syncedMealIds.length > 0) {
+				await markMealsSyncedToHealth(data.syncedMealIds);
+			}
+
+			const remaining = await getUnsyncedMeals(7);
+			healthPendingCount = remaining.length;
+
+			if (data.failedItems > 0) {
+				healthError = data.errors?.[0] || `${data.failedItems} item(s) failed to sync.`;
+			} else if (data.syncedItems > 0) {
+				healthMessage = `Synced ${data.syncedItems} item${data.syncedItems === 1 ? '' : 's'} to Google Health`;
+				setTimeout(() => { healthMessage = ''; }, 3500);
+			}
+		} catch {
+			healthError = 'Network error syncing to Google Health.';
+		} finally {
+			healthSyncing = false;
+		}
+	}
+
+	async function disconnectGoogleHealth() {
+		healthError = '';
+		healthMessage = '';
+		try {
+			await fetch('/api/health/disconnect', { method: 'POST' });
+		} catch {
+			/* Clear local state even on network failure */
+		}
+		healthConnected = false;
+	}
 
 	let briefingParts = $derived.by(() => {
 		if (!summaryText) return { headline: '', body: '' };
@@ -601,6 +766,35 @@
 			document.documentElement.setAttribute('data-theme', theme);
 		}
 
+		/* Check OAuth callback params and Google Health sync status */
+		const params = new URLSearchParams(window.location.search);
+		const healthParam = params.get('health');
+		const healthReason = params.get('reason');
+		if (healthParam) {
+			activeTab = 'profile';
+			if (healthParam === 'connected') {
+				healthMessage = 'Google Health connected!';
+			} else if (healthParam === 'not_configured') {
+				healthError = 'Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to .env or Cloudflare secrets.';
+			} else {
+				healthError = `Google Health connection failed (${healthReason || 'cancelled'}).`;
+			}
+			const cleanUrl = window.location.pathname + window.location.hash;
+			window.history.replaceState({}, '', cleanUrl);
+		}
+
+		await refreshHealthStatus();
+		if (healthParam === 'connected' && healthConnected) {
+			void syncMealsToHealth();
+		}
+
+		const handleOnlineSync = () => {
+			if (healthConnected) {
+				void syncMealsToHealth();
+			}
+		};
+		window.addEventListener('online', handleOnlineSync);
+
 		/* Check Web Speech API support */
 		if (typeof window !== 'undefined') {
 			const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -621,6 +815,7 @@
 			}
 		});
 		return () => {
+			window.removeEventListener('online', handleOnlineSync);
 			if (speechRecognition) {
 				try { speechRecognition.stop(); } catch (_) {}
 			}
@@ -665,6 +860,9 @@
 		if (tab === 'insights') {
 			insightsMeals = await getMealsForDays(7);
 		allMeals = await getAllMeals();
+		}
+		if (tab === 'profile') {
+			await refreshHealthStatus();
 		}
 	}
 
@@ -1182,8 +1380,13 @@
 		}
 
 		if (newItems.length > 0) {
-			await logMeal(newItems, rawInput);
+			const loggedAt = new Date().toISOString();
+			const mealId = await logMeal(newItems, rawInput);
 			await loadTodaysMeals();
+			healthPendingCount = (await getUnsyncedMeals(7)).length;
+			if (healthConnected) {
+				void syncMealsToHealth([{ id: mealId, logged_at: loggedAt, items: newItems }]);
+			}
 
 			const dismissed = localStorage.getItem('iatethis_install_dismissed');
 			if (deferredPrompt && !dismissed) {
@@ -1236,11 +1439,14 @@
 	}
 
 	async function deleteMealEntry(id) {
-		await deleteMeal(id);
+		const removedPoints = await deleteMeal(id);
 		await loadTodaysMeals();
 		/* Also refresh log data if on log tab */
 		if (activeTab === 'log') {
 			await loadLogData();
+		}
+		if (removedPoints?.length) {
+			void deleteHealthPoints(removedPoints);
 		}
 	}
 
@@ -1252,18 +1458,24 @@
 		await new Promise((r) => setTimeout(r, 200));
 		removingItems.delete(key);
 		removingItems = new Set(removingItems);
-		await deleteMealItem(mealId, itemIdx);
+		const removedPoints = await deleteMealItem(mealId, itemIdx);
 		await loadTodaysMeals();
 		/* Also refresh log data if on log tab */
 		if (activeTab === 'log') {
 			await loadLogData();
 		}
+		if (removedPoints?.length) {
+			void deleteHealthPoints(removedPoints);
+		}
 	}
 
 	async function clearAll() {
-		await clearTodaysMeals();
+		const removedPoints = await clearTodaysMeals();
 		await loadTodaysMeals();
 		status = null;
+		if (removedPoints?.length) {
+			void deleteHealthPoints(removedPoints);
+		}
 	}
 
 	function round1(n) {
@@ -2137,6 +2349,76 @@
 			<div class="profile-fiber-right">
 				<input type="number" class="profile-fiber-input" bind:value={goals.fiber} min="0" max="100" />
 				<span class="profile-fiber-unit">g/day</span>
+			</div>
+		</section>
+
+		<!-- Google Health / Fitbit Air Sync -->
+		<section class="profile-health-card">
+			<div class="profile-health-top">
+				<div class="profile-health-left">
+					<div class="profile-health-icon">
+						<span class="material-symbols-outlined">watch</span>
+					</div>
+					<div>
+						<div class="profile-health-title-row">
+							<span class="profile-health-title">Google Health Sync</span>
+							{#if healthConnected}
+								<span class="profile-health-badge connected">Connected</span>
+							{/if}
+						</div>
+						<p class="profile-health-sub">
+							{#if healthConnected}
+								{#if healthSyncing}
+									Syncing meals to Fitbit Air / Google Health...
+								{:else if healthPendingCount > 0}
+									{healthPendingCount} unsynced meal{healthPendingCount === 1 ? '' : 's'} from the last 7 days
+								{:else}
+									Meals auto-sync with your Fitbit Air
+								{/if}
+							{:else if healthConfigured}
+								Auto-sync logged meals to your Fitbit Air / Google Health app
+							{:else}
+								Set GOOGLE_CLIENT_ID &amp; GOOGLE_CLIENT_SECRET in .env to connect
+							{/if}
+						</p>
+					</div>
+				</div>
+			</div>
+
+			{#if healthMessage}
+				<p class="profile-health-msg ok">{healthMessage}</p>
+			{/if}
+			{#if healthError}
+				<p class="profile-health-msg err">{healthError}</p>
+			{/if}
+
+			<div class="profile-health-actions">
+				{#if healthConnected}
+					<button
+						type="button"
+						class="profile-health-btn primary"
+						onclick={() => syncMealsToHealth()}
+						disabled={healthSyncing || healthPendingCount === 0}
+					>
+						{healthSyncing ? 'Syncing...' : healthPendingCount > 0 ? `Sync ${healthPendingCount} pending` : 'All synced'}
+					</button>
+					<button
+						type="button"
+						class="profile-health-btn ghost"
+						onclick={disconnectGoogleHealth}
+						disabled={healthSyncing}
+					>
+						Disconnect
+					</button>
+				{:else if healthConfigured}
+					<a href="/api/health/connect" class="profile-health-btn primary">
+						Connect Google Health
+					</a>
+				{:else}
+					<button type="button" class="profile-health-btn ghost" disabled>
+						OAuth Setup Required
+					</button>
+				{/if}
 			</div>
 		</section>
 
