@@ -7,7 +7,30 @@ export const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 export const GOOGLE_REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
 
-const NUTRITION_POINT_PREFIX = 'users/me/dataTypes/nutrition-log/dataPoints/';
+const NUTRITION_POINT_REGEX = /^users\/[^/]+\/dataTypes\/nutrition-log\/dataPoints\/([^/]+)$/;
+
+/**
+ * Normalize a nutrition-log dataPoint resource name to the `users/me/...` parent form.
+ * @param {any} name
+ * @returns {string | null}
+ */
+export function normalizeNutritionPointName(name) {
+	if (typeof name !== 'string') return null;
+	const match = name.trim().match(NUTRITION_POINT_REGEX);
+	if (!match) return null;
+	return `users/me/dataTypes/nutrition-log/dataPoints/${match[1]}`;
+}
+
+/**
+ * Extract the created dataPoint resource name from a Google Health API create response
+ * (which wraps the DataPoint inside a long-running Operation `{ done, response }`).
+ * @param {any} created
+ * @returns {string | null}
+ */
+export function extractCreatedDataPointName(created) {
+	const rawName = created?.response?.name || created?.name;
+	return normalizeNutritionPointName(rawName);
+}
 
 /**
  * Filter and deduplicate valid Google Health nutrition dataPoint resource names.
@@ -18,8 +41,9 @@ export function sanitizeResourceNames(names) {
 	if (!Array.isArray(names)) return [];
 	const seen = new Set();
 	for (const entry of names) {
-		if (typeof entry === 'string' && entry.startsWith(NUTRITION_POINT_PREFIX) && entry.length > NUTRITION_POINT_PREFIX.length) {
-			seen.add(entry);
+		const normalized = normalizeNutritionPointName(entry);
+		if (normalized) {
+			seen.add(normalized);
 		}
 	}
 	return Array.from(seen);

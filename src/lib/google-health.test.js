@@ -4,6 +4,7 @@ import {
 	inferMealType,
 	formatFoodDisplayName,
 	buildNutritionLogPayload,
+	extractCreatedDataPointName,
 	sanitizeResourceNames
 } from './google-health.js';
 
@@ -59,14 +60,33 @@ test('buildNutritionLogPayload produces valid Google Health v4 nutritionLog shap
 	]);
 });
 
+test('extractCreatedDataPointName handles Operation wrapper and normalizes user id', () => {
+	assert.equal(
+		extractCreatedDataPointName({
+			done: true,
+			response: {
+				name: 'users/11223344/dataTypes/nutrition-log/dataPoints/dp_999'
+			}
+		}),
+		'users/me/dataTypes/nutrition-log/dataPoints/dp_999'
+	);
+	assert.equal(
+		extractCreatedDataPointName({
+			name: 'users/me/dataTypes/nutrition-log/dataPoints/dp_123'
+		}),
+		'users/me/dataTypes/nutrition-log/dataPoints/dp_123'
+	);
+	assert.equal(extractCreatedDataPointName({}), null);
+});
+
 test('sanitizeResourceNames keeps valid unique nutrition-log resource names only', () => {
 	const result = sanitizeResourceNames([
 		'users/me/dataTypes/nutrition-log/dataPoints/abc123',
-		'users/me/dataTypes/nutrition-log/dataPoints/abc123',
+		'users/987654/dataTypes/nutrition-log/dataPoints/abc123',
 		'users/me/dataTypes/steps/dataPoints/bad',
 		'',
 		null,
-		'users/me/dataTypes/nutrition-log/dataPoints/def456'
+		'users/987654/dataTypes/nutrition-log/dataPoints/def456'
 	]);
 
 	assert.deepEqual(result, [

@@ -1,7 +1,8 @@
 import { json } from '@sveltejs/kit';
 import {
 	GOOGLE_HEALTH_NUTRITION_URL,
-	buildNutritionLogPayload
+	buildNutritionLogPayload,
+	extractCreatedDataPointName
 } from '$lib/google-health.js';
 import {
 	getGoogleOAuthConfig,
@@ -65,7 +66,7 @@ export async function POST({ request, cookies, platform, url }) {
 				if (res.ok) {
 					syncedItems++;
 					const created = await res.json().catch(() => ({}));
-					dataPointNames.push(typeof created?.name === 'string' ? created.name : null);
+					dataPointNames.push(extractCreatedDataPointName(created));
 				} else {
 					mealOk = false;
 					failedItems++;
